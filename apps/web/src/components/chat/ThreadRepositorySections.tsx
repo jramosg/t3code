@@ -13,6 +13,7 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import type {
+  EditorId,
   EnvironmentId,
   ProjectId,
   ScopedThreadRef,
@@ -43,6 +44,7 @@ import { GitActionsControl } from "../GitActionsControl";
 import { Menu, MenuItem, MenuItemLabel, MenuPopup, MenuTrigger } from "../ui/menu";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { useDiffTotalFormat } from "./DiffStatLabel";
+import { OpenInPicker } from "./OpenInPicker";
 import { ThreadDetailsControl } from "./ThreadDetailsControl";
 import {
   THREAD_DETAILS_PANEL_CHEVRON_CLASS,
@@ -68,6 +70,10 @@ interface ThreadRepositorySectionsProps {
   /** Says so when no repository is listed, instead of leaving the section blank. */
   explainsEmpty: boolean;
   showActions: boolean;
+  showChanges: boolean;
+  availableEditors: ReadonlyArray<EditorId>;
+  showOpenInPicker: boolean;
+  onOpenChanges?: (repositoryPath: string) => void;
 }
 
 const RepositorySection = memo(function RepositorySection(props: {
@@ -80,6 +86,10 @@ const RepositorySection = memo(function RepositorySection(props: {
   overflow: boolean;
   owner: { readonly threadId?: ThreadId; readonly projectId?: ProjectId };
   showActions: boolean;
+  showChanges: boolean;
+  availableEditors: ReadonlyArray<EditorId>;
+  showOpenInPicker: boolean;
+  onOpenChanges?: (repositoryPath: string) => void;
   onToggle: (key: string) => void;
   onRemove: (key: string) => void;
 }) {
@@ -92,7 +102,8 @@ const RepositorySection = memo(function RepositorySection(props: {
     }),
   );
   const summary = repositorySectionSummary(status.data);
-  const expandable = props.showActions || props.removable;
+  const expandable =
+    props.showOpenInPicker || props.showChanges || props.showActions || props.removable;
   const expanded = props.expanded && expandable;
   const Chevron = expanded ? ChevronDownIcon : ChevronRightIcon;
   const bodyId = `thread-repository-${props.sectionKey}`;
@@ -160,12 +171,26 @@ const RepositorySection = memo(function RepositorySection(props: {
       </ThreadDetailsControl>
       {expanded ? (
         <div id={bodyId} className="flex flex-col ps-4">
-          {props.showActions ? (
+          {props.showOpenInPicker ? (
+            <OpenInPicker
+              environmentId={props.threadRef.environmentId}
+              openFavoriteEditorShortcutLabel={null}
+              availableEditors={props.availableEditors}
+              openInCwd={props.cwd}
+              enableShortcut={false}
+              displayMode="panel"
+            />
+          ) : null}
+          {props.showActions || props.showChanges ? (
             <GitActionsControl
               target={{ key: props.sectionKey, cwd: props.cwd, name: props.name }}
               threadRef={props.threadRef}
               owner={props.owner}
-              showChanges={false}
+              showActions={props.showActions}
+              showChanges={props.showChanges}
+              {...(props.onOpenChanges
+                ? { onOpenChanges: () => props.onOpenChanges?.(props.sectionKey) }
+                : {})}
             />
           ) : null}
           {props.removable ? (
@@ -317,6 +342,10 @@ export function ThreadRepositorySections(props: ThreadRepositorySectionsProps) {
       overflow={index >= THREAD_REPOSITORY_SECTIONS_VISIBLE}
       owner={owner}
       showActions={props.showActions}
+      showChanges={props.showChanges}
+      availableEditors={props.availableEditors}
+      showOpenInPicker={props.showOpenInPicker}
+      {...(props.onOpenChanges ? { onOpenChanges: props.onOpenChanges } : {})}
       onToggle={toggle}
       onRemove={remove}
     />
