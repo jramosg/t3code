@@ -3036,7 +3036,6 @@
   "89925bf629ed0b61": ["moved this to ", ["state"]],
   "1436d705d1050f37": "changed the state",
   "1076a1951e6b3b7a": "Writing to this tracker needs the source-control write scope.",
-  "926484cbb3c88023": "This issue is outside every project's own scope, so it is read-only here.",
   "9cc3c721b0c8d818": "Not known yet whether it is linked",
   "e4a5c813644623b8": "Already linked",
   "925784e5630d12ab": "This app is not connected to it",

@@ -298,17 +298,20 @@ function makeService(input: {
 }
 
 describe("IssueService", () => {
-  it.effect("reads another repository on the same host but refuses to write to it", () =>
+  it.effect("writes existing issues in another repository on the same host", () =>
     Effect.gen(function* () {
       const writes: string[] = [];
+      const record =
+        (operation: string) =>
+        ({ scope, key }: { readonly scope: string; readonly key: string }) =>
+          Effect.sync(() => writes.push(`${operation} ${scope}#${key}`));
       const service = yield* makeService({
         projects: [project({ id: "web", repository: "acme/web" })],
         trackers: [
           fakeTracker({
-            comment: (input) =>
-              Effect.sync(() => {
-                writes.push(`${input.scope}#${input.key}`);
-              }),
+            comment: record("comment"),
+            update: record("update"),
+            setState: record("state"),
           }),
         ],
       });
@@ -316,17 +319,26 @@ describe("IssueService", () => {
       const external = { ...own, scope: "other/backend", key: "7" };
 
       expect((yield* service.detail(own)).writable).toBe(true);
-      // The external issue is served by the project's checkout and credentials, read-only.
       const detail = yield* service.detail(external);
-      expect(detail).toMatchObject({ writable: false, scope: "other/backend", key: "7" });
+      expect(detail).toMatchObject({ writable: true, scope: "other/backend", key: "7" });
 
       yield* service.comment({ ...own, body: "ok" });
-      const refused = yield* service.comment({ ...external, body: "no" }).pipe(Effect.result);
-      expect(refused).toMatchObject({
+      yield* service.comment({ ...external, body: "comment" });
+      yield* service.update({ ...external, title: "Updated" });
+      yield* service.setState({ ...external, state: "closed" });
+      const refusedCreate = yield* service
+        .create({ ...external, title: "New", body: "", labels: [], assignees: [] })
+        .pipe(Effect.result);
+      expect(refusedCreate).toMatchObject({
         _tag: "Failure",
         failure: { _tag: "IssueOperationError", reason: "read-only" },
       });
-      expect(writes).toEqual(["acme/web#1"]);
+      expect(writes).toEqual([
+        "comment acme/web#1",
+        "comment other/backend#7",
+        "update other/backend#7",
+        "state other/backend#7",
+      ]);
 
       // A link's port picks the server: the project bound with it, not a default-port namesake.
       const ported = yield* makeService({
@@ -411,7 +423,13 @@ describe("IssueService", () => {
         scope: "me/web",
         body: "ok",
       });
-      expect(writes).toEqual(["acme/web#1", "me/web#1"]);
+      expect(writes).toEqual([
+        "comment acme/web#1",
+        "comment other/backend#7",
+        "update other/backend#7",
+        "state other/backend#7",
+        "me/web#1",
+      ]);
 
       // Another host is not reachable through this project's credentials at all.
       const elsewhere = yield* Effect.flip(service.detail({ ...own, host: "ghe.example.test" }));
@@ -422,7 +440,7 @@ describe("IssueService", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("reads an unowned repository's issue URL through a same-host project, read-only", () =>
+  it.effect("resolves an unowned repository's issue URL through a same-host project", () =>
     Effect.gen(function* () {
       // `web` tracks acme/web; `group` is a plain folder with no repository identity of its own.
       const service = yield* makeService({
@@ -434,8 +452,8 @@ describe("IssueService", () => {
         "group" as ProjectId,
       );
       // `web` only lends its tracker; the MCP link tool refuses to store the link under it.
-      expect(resolved).toMatchObject({ projectId: "web", scope: "acme/api", writable: false });
-      expect(yield* service.detail(resolved)).toMatchObject({ key: "5", writable: false });
+      expect(resolved).toMatchObject({ projectId: "web", scope: "acme/api", writable: true });
+      expect(yield* service.detail(resolved)).toMatchObject({ key: "5", writable: true });
     }).pipe(Effect.scoped),
   );
 
@@ -799,7 +817,7 @@ describe("IssueService with a standalone tracker", () => {
         writable: true,
       });
       expect(yield* bound.detail({ ...linearRef, scope: "QA", key: "QA-1" })).toMatchObject({
-        writable: false,
+        writable: true,
       });
       expect((yield* bound.projectScope("web" as ProjectId)).scope).toBe("ENG");
       expect((yield* bound.projectScope("web" as ProjectId, { key: "ops-12" })).scope).toBe("OPS");

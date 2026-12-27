@@ -265,7 +265,10 @@ export const IssueDetail = Schema.Struct({
   ...IssueSummary.fields,
   projectId: ProjectId,
   projectTitle: TrimmedNonEmptyString,
-  /** False for an issue outside every project's scope, which is read-only through this server. */
+  /**
+   * True when the configured tracker can address this issue. Action permissions
+   * may still prevent a write.
+   */
   writable: Schema.Boolean,
   capabilities: IssueCapabilities,
   viewerPermissions: IssueViewerPermissions,

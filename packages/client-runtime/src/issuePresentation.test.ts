@@ -23,9 +23,14 @@ function issue(overrides: { writable?: boolean; setState?: boolean; states?: typ
 }
 
 describe("issueWriteAccess", () => {
-  it("offers no state when the issue cannot be moved", () => {
+  it("offers states for out-of-project issues when the tracker account can move them", () => {
+    expect(issueWriteAccess(issue({ writable: false }), true).states).toEqual(
+      workflow.filter((state) => state.name !== "Todo"),
+    );
+  });
+
+  it("offers no state when the tracker account cannot move the issue", () => {
     expect(issueWriteAccess(issue({ setState: false }), true).states).toEqual([]);
-    expect(issueWriteAccess(issue({ writable: false }), true).states).toEqual([]);
     expect(issueWriteAccess(issue({}), false).states).toEqual([]);
     expect(issueWriteAccess(issue({ states: [] }), true).states).toEqual([]);
   });

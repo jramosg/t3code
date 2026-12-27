@@ -1,4 +1,5 @@
 import { EnvironmentId, type IssueDetail } from "@t3tools/contracts";
+import "~/index.css";
 import * as Cause from "effect/Cause";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { describe, expect, it, vi } from "vite-plus/test";
@@ -154,6 +155,35 @@ function setComments(comments: IssueDetail["comments"]) {
 }
 
 describe("IssueDetailPanel", () => {
+  it("allows tracker-authorized writes outside the project's own scope", async () => {
+    setComments([]);
+    const mutableDetail = detail as unknown as {
+      writable: boolean;
+      capabilities: IssueDetail["capabilities"];
+      viewerPermissions: IssueDetail["viewerPermissions"];
+    };
+    const original = {
+      writable: mutableDetail.writable,
+      capabilities: mutableDetail.capabilities,
+      viewerPermissions: mutableDetail.viewerPermissions,
+    };
+    mutableDetail.writable = false;
+    mutableDetail.capabilities = { ...mutableDetail.capabilities, comment: true };
+    mutableDetail.viewerPermissions = { ...mutableDetail.viewerPermissions, comment: true };
+    try {
+      await using screen = await render(
+        <IssueDetailPanel environmentId={"env-1" as never} reference={reference} />,
+      );
+      await expect.element(screen.getByRole("button", { name: "Edit title" })).toBeEnabled();
+      await expect.element(screen.getByRole("textbox", { name: "Add a comment" })).toBeEnabled();
+      await expect.element(screen.getByText("Read-only", { exact: true })).not.toBeInTheDocument();
+    } finally {
+      mutableDetail.writable = original.writable;
+      mutableDetail.capabilities = original.capabilities;
+      mutableDetail.viewerPermissions = original.viewerPermissions;
+    }
+  });
+
   it("returns focus to Edit title after submitting the title", async () => {
     setComments([]);
     state.update.mockClear();

@@ -169,7 +169,10 @@ export const ReadIssueResult = Schema.Struct({
   displayKey: Schema.String,
   title: Schema.String,
   state: IssueState,
-  /** False for an issue outside every project's own scope: it can be read, not changed. */
+  /**
+   * True when the project's configured tracker can address this issue; writes
+   * may still be refused by tracker permissions.
+   */
   writable: Schema.Boolean,
   capabilities: IssueCapabilities,
   states: Schema.Array(IssueState),

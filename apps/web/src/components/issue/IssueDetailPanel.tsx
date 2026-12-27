@@ -853,11 +853,6 @@ export function IssueDetailPanel({
                 </T>
               </span>
             ) : null}
-            {detail.writable ? null : (
-              <span>
-                <T>Read-only</T>
-              </span>
-            )}
           </PullRequestMetaLine>
 
           <WorkflowRunsAbout item={workflowRunsAboutIssue(reference, detail)} />

@@ -1,6 +1,6 @@
 // A project bound to a standalone tracker (Linear) in settings lists it beside its git host's.
-// References outside the project's own repositories (upstream and fork) may be read on the host,
-// but every write must pass through requireWritable.
+// A project's configured tracker selects the credentials; the tracker authorizes writes to each
+// issue. New issues remain limited to the project's configured scopes.
 import * as Cache from "effect/Cache";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
@@ -191,8 +191,7 @@ const readOnly = (operation: string) =>
   new IssueOperationError({
     operation,
     reason: "read-only",
-    detail:
-      "This issue belongs to a repository outside the selected project and cannot be changed from here.",
+    detail: "This project can only create issues in its configured scope.",
   });
 
 const unsupported = (operation: string, what: string) =>
@@ -228,10 +227,8 @@ export class IssueService extends Context.Service<
       select?: { readonly key?: string | undefined; readonly scope?: string | undefined },
     ) => Effect.Effect<IssueScopeRef & { readonly host: string }, IssueError>;
     /**
-     * Resolve through a matching project, preferring `preferredProjectId`; other scopes are read-only.
-     * A standalone link with no project bound to its tracker resolves through `preferredProjectId`,
-     * and must match the workspace in the issue's canonical URL from the connected tracker; that
-     * read comes back as `issue`, so callers need not read it again.
+     * Other scopes use project credentials; the tracker decides write access.
+     * Standalone URLs must match the issue's canonical workspace.
      */
     readonly resolveUrl: (
       url: string,
@@ -383,7 +380,7 @@ const make = Effect.gen(function* () {
   const requireStandaloneProject = (
     ref: IssueScopeRef,
     api: StandaloneIssueTrackerApi,
-  ): Effect.Effect<SupportedProject & { readonly writable: boolean }, IssueError> => {
+  ): Effect.Effect<SupportedProject & { readonly inScope: boolean }, IssueError> => {
     const host = ref.host?.trim().toLowerCase();
     if (host !== undefined && host !== api.standalone.host) {
       return Effect.fail(new IssueUnavailableError({ reason: "tracker-unsupported" }));
@@ -409,7 +406,7 @@ const make = Effect.gen(function* () {
               tracker: ref.tracker,
               host: api.standalone.host,
               scope: ref.scope.trim(),
-              writable: true,
+              inScope: true,
             }),
         }),
       ),
@@ -417,14 +414,12 @@ const make = Effect.gen(function* () {
   };
 
   /**
-   * The project whose checkout and credentials serve a reference, and whether the reference is
-   * one of the project's own scopes. A reference naming another scope on the same tracker and
-   * host is served by the project but marked read-only. A project with two trackers serves the
-   * one the reference names, and one with no binding for a standalone tracker still serves it.
+   * Same-host references use project credentials; the tracker enforces
+   * per-issue permissions, including outside the project's own scope.
    */
   const requireProject = (
     ref: IssueScopeRef,
-  ): Effect.Effect<SupportedProject & { readonly writable: boolean }, IssueError> =>
+  ): Effect.Effect<SupportedProject & { readonly inScope: boolean }, IssueError> =>
     listProjects({ projectId: ref.projectId }).pipe(
       Effect.flatMap(
         Effect.fnUntraced(function* ({ supported }) {
@@ -445,15 +440,15 @@ const make = Effect.gen(function* () {
           if (served === undefined) {
             return yield* new IssueUnavailableError({ reason: "tracker-unsupported" });
           }
-          return { ...served, scope, writable: own !== undefined };
+          return { ...served, scope, inScope: own !== undefined };
         }),
       ),
     );
 
-  const requireWritable = (ref: IssueScopeRef, operation: string) =>
+  const requireConfiguredScope = (ref: IssueScopeRef, operation: string) =>
     requireProject(ref).pipe(
       Effect.filterOrFail(
-        (project) => project.writable,
+        (project) => project.inScope,
         () => readOnly(operation),
       ),
     );
@@ -639,17 +634,14 @@ const make = Effect.gen(function* () {
     };
   });
 
-  const toDetail = (
-    project: SupportedProject & { readonly writable: boolean },
-    issue: TrackerIssueDetail,
-  ): IssueDetail => ({
+  const toDetail = (project: SupportedProject, issue: TrackerIssueDetail): IssueDetail => ({
     ...issue,
     tracker: project.tracker,
     host: project.host,
     scope: project.scope,
     projectId: project.project.id,
     projectTitle: project.project.title,
-    writable: project.writable,
+    writable: true,
     capabilities: project.api.capabilities,
   });
 
@@ -754,7 +746,7 @@ const make = Effect.gen(function* () {
     );
 
   const create: IssueService["Service"]["create"] = (input) =>
-    requireWritable(input, "create").pipe(
+    requireConfiguredScope(input, "create").pipe(
       Effect.flatMap((project) =>
         project.api.create === undefined || !project.api.capabilities.create
           ? Effect.fail(unsupported("create", "filing issues"))
@@ -773,7 +765,7 @@ const make = Effect.gen(function* () {
     );
 
   const comment: IssueService["Service"]["comment"] = (input) =>
-    requireWritable(input, "comment").pipe(
+    requireProject(input).pipe(
       Effect.flatMap((project) => {
         if (input.body.trim().length === 0) {
           return Effect.fail(
@@ -802,7 +794,7 @@ const make = Effect.gen(function* () {
     );
 
   const update: IssueService["Service"]["update"] = (input) =>
-    requireWritable(input, "update").pipe(
+    requireProject(input).pipe(
       Effect.flatMap((project) => {
         const { capabilities } = project.api;
         const wantsWords = input.title !== undefined || input.body !== undefined;
@@ -837,7 +829,7 @@ const make = Effect.gen(function* () {
     );
 
   const setState: IssueService["Service"]["setState"] = (input) =>
-    requireWritable(input, "setState").pipe(
+    requireProject(input).pipe(
       Effect.flatMap((project) => {
         if (project.api.setState === undefined)
           return Effect.fail(unsupported("setState", "changing an issue's state"));
@@ -857,7 +849,7 @@ const make = Effect.gen(function* () {
     );
 
   const react: IssueService["Service"]["react"] = (input) =>
-    requireWritable(input, "react").pipe(
+    requireProject(input).pipe(
       Effect.flatMap((project) =>
         project.api.setReaction === undefined || !project.api.capabilities.reactions
           ? Effect.fail(unsupported("react", "reactions"))
@@ -971,7 +963,6 @@ const make = Effect.gen(function* () {
         const served = {
           ...lender,
           scope: own === undefined ? link.scope : lender.scope,
-          writable: own !== undefined,
         };
         const resolved = {
           projectId: lender.project.id,
@@ -979,7 +970,7 @@ const make = Effect.gen(function* () {
           host: lender.host,
           scope: served.scope,
           key: link.key,
-          writable: served.writable,
+          writable: true,
         };
         return { lender, served, resolved };
       };
@@ -1036,7 +1027,7 @@ const make = Effect.gen(function* () {
           host: served.host,
           scope: served.scope,
           key: link.key,
-          writable: served.writable,
+          writable: true,
           issue: toDetail(served, issue),
         };
       }
